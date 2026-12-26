@@ -98,11 +98,10 @@ sqlloader.Make().
     Execute(ctx)
 ```
 
-Paths, columns, constants and other clauses are written to the control file as given. Build them from trusted input. The Oracle password is an argument of the `sqlldr` process, as it is in PHP, so other users of the same machine may see it while a load runs.
+Paths, columns, constants and other clauses are written to the control file as given. Build them from trusted input. The Oracle password is an argument of the `sqlldr` process, as it is in PHP, so other users of the same machine may see it while a load runs. Errors from `Execute` and the text from `Debug` hide the password.
 
 ## Differences from the PHP package
 
-- Errors from `Execute` and the text from `Debug` hide the password. `Result` does not include the command.
 - A missing executable is always an error. In PHP it may be an exit code, depending on the platform.
 - The connect string uses the connection's TNS alias or service name when it has one. PHP always uses `database`.
 
