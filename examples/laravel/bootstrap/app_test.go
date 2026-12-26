@@ -155,7 +155,7 @@ func TestLiveLoads(t *testing.T) {
 	// Insert loads into an empty table. The first of
 	// several files has the headers, the other connection's password needs
 	// quoting and so does the log path.
-	logs := filepath.Join(dir, `my \logs`)
+	logs := filepath.Join(dir, `my \ "it's" \"logs`)
 	if err := os.Mkdir(logs, 0o700); err != nil {
 		t.Fatal(err)
 	}

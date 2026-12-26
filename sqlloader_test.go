@@ -341,7 +341,7 @@ func TestLogPaths(t *testing.T) {
 	processes := processtest.New(client)
 	for path, want := range map[string]string{
 		"/tmp/v1.2/users": "/tmp/v1.2/users.log", "/tmp/users.txt": "/tmp/users.txt", "/tmp/users.": "/tmp/users.",
-		"/tmp/my logs/a.log": "'/tmp/my logs/a.log'", "/tmp/it's.log": `"/tmp/it's.log"`, `/tmp/a\b.log`: `/tmp/a\\b.log`,
+		"/tmp/my logs/a.log": "'/tmp/my logs/a.log'", "/tmp/it's.log": `"/tmp/it's.log"`, `/tmp/it's "q".log`: `"/tmp/it's ""q"".log"`, `/tmp/a\b.log`: `/tmp/a\\b.log`,
 	} {
 		loader := Make().InFile("*").LogsTo(path).Into("users", "id")
 		for range 2 {

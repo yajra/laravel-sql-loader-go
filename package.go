@@ -100,7 +100,8 @@ func userID(c oracle.Config) string {
 	return c.Username + "/" + password + "@" + connectString(c)
 }
 
-// quotePath quotes a path that SQL*Loader would split into several values.
+// quotePath quotes a path that SQL*Loader would split into several values. A
+// quote inside the same quotes is doubled.
 func quotePath(path string) string {
 	// Backslashes are escapes, but on Windows they separate directories.
 	if filepath.Separator == '/' {
@@ -110,7 +111,7 @@ func quotePath(path string) string {
 	case !strings.ContainsAny(path, " \t\r\n\v\f,=()'\""):
 		return path
 	case strings.Contains(path, "'"):
-		return `"` + path + `"`
+		return `"` + strings.ReplaceAll(path, `"`, `""`) + `"`
 	default:
 		return "'" + path + "'"
 	}
