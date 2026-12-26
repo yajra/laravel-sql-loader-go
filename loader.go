@@ -111,8 +111,12 @@ func (l *Loader) As(name string) *Loader {
 	return l
 }
 
-// LogsTo writes the SQL*Loader log to a filesystem path.
+// LogsTo writes the SQL*Loader log to a filesystem path. The directory must
+// exist. SQL*Loader adds .log to a file name without an extension.
 func (l *Loader) LogsTo(path string) *Loader {
+	if path != "" && path != os.DevNull && !strings.Contains(filepath.Base(path), ".") {
+		path += ".log"
+	}
 	l.log = path
 	return l
 }
@@ -141,10 +145,10 @@ func (l *Loader) Timeout(limit time.Duration) *Loader {
 	return l
 }
 
-// DeleteFilesAfterRun deletes the control file, log, input files, bad files
-// and discard files after SQL*Loader exits, even if it rejected rows. Files
-// matched by a wildcard are kept, as is everything when SQL*Loader cannot
-// start or times out. Read the log with Logs.
+// DeleteFilesAfterRun deletes the control file and log after SQL*Loader exits.
+// If the load was successful, it also deletes the input files, bad files and
+// discard files, except input files matched by a wildcard. Everything is kept
+// when SQL*Loader cannot start or times out. Read the log with Logs.
 func (l *Loader) DeleteFilesAfterRun() *Loader {
 	l.deleteFiles = true
 	return l
@@ -190,6 +194,7 @@ func (l *Loader) WithHeaders() *Loader {
 		if err != nil {
 			return l.fail(err)
 		}
+		matches = slices.DeleteFunc(matches, func(match string) bool { return !isFile(match) })
 		if len(matches) == 0 {
 			return l.fail(fmt.Errorf("sqlloader: no file matches [%s]", path))
 		}
@@ -204,6 +209,11 @@ func (l *Loader) WithHeaders() *Loader {
 }
 
 func wildcard(path string) bool { return strings.ContainsAny(path, "*?") }
+
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
 
 // Into adds a table. Without columns, the fields come from WithHeaders.
 func (l *Loader) Into(table string, columns ...string) *Loader {
@@ -317,7 +327,7 @@ func (l *Loader) prepare(ctx context.Context) (*command, error) {
 	}
 	return &command{
 		control: control, user: conn.Config(), disk: disk, binary: s.Binary,
-		args: []string{"userid=" + userID(conn.Config()), "control=" + path, "log=" + l.log},
+		args: []string{"userid=" + userID(conn.Config()), "control=" + quotePath(path), "log=" + quotePath(l.log)},
 	}, nil
 }
 
@@ -344,9 +354,7 @@ func (l *Loader) Execute(ctx context.Context) (*process.Result, error) {
 	}
 	l.result = result
 	if l.deleteFiles {
-		if contents, err := os.ReadFile(l.log); err == nil {
-			l.logs = string(contents)
-		}
+		l.logs = readLog(l.log)
 		if err := errors.Join(l.deleteGenerated(), cmd.disk.Delete(ctx, l.control)); err != nil {
 			return result, fmt.Errorf("sqlloader: deleting files: %w", err)
 		}
@@ -371,15 +379,18 @@ func (l *Loader) Debug(ctx context.Context) (string, error) {
 
 func (l *Loader) deleteGenerated() error {
 	paths := []string{l.log}
-	for _, file := range l.files {
-		if !wildcard(file.Path) {
-			paths = append(paths, file.Path)
+	// Keep the data files when rows were not loaded or were rejected.
+	if l.Successful() {
+		for _, file := range l.files {
+			if !wildcard(file.Path) {
+				paths = append(paths, file.Path)
+			}
+			paths = append(paths, file.BadFile, file.DiscardFile)
 		}
-		paths = append(paths, file.BadFile, file.DiscardFile)
 	}
 	var failed error
 	for _, path := range paths {
-		if path == "" {
+		if !isFile(path) {
 			continue
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -451,10 +462,16 @@ func (l *Loader) Logs() string {
 	if l.logs != "" {
 		return l.logs
 	}
-	if l.log != "" {
-		if contents, err := os.ReadFile(l.log); err == nil {
-			return string(contents)
-		}
+	if logs := readLog(l.log); logs != "" {
+		return logs
 	}
 	return "No log file available"
+}
+
+func readLog(path string) string {
+	if !isFile(path) {
+		return ""
+	}
+	contents, _ := os.ReadFile(path)
+	return string(contents)
 }

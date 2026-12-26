@@ -276,6 +276,12 @@ func TestProcessErrorsHideThePassword(t *testing.T) {
 }
 
 func TestDeletesFilesAfterRun(t *testing.T) {
+	t.Run("success", func(t *testing.T) { deletesFiles(t, 0, "part-1.csv") })
+	t.Run("failure", func(t *testing.T) { deletesFiles(t, 1, "in.bad", "in.csv", "in.dis", "part-1.csv") })
+	t.Run("rejected rows", func(t *testing.T) { deletesFiles(t, 2, "in.bad", "in.csv", "in.dis", "part-1.csv") })
+}
+
+func deletesFiles(t *testing.T, code int, want ...string) {
 	client := newClient(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "load.log")
@@ -285,7 +291,7 @@ func TestDeletesFilesAfterRun(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		return processtest.Result{ExitCode: 2, Output: "out", ErrorOutput: "err"}
+		return processtest.Result{ExitCode: code, Output: "out", ErrorOutput: "err"}
 	}))
 	for _, name := range []string{"in.csv", "part-1.csv"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("1\n"), 0o600); err != nil {
@@ -299,18 +305,65 @@ func TestDeletesFilesAfterRun(t *testing.T) {
 		t.Error("messages before the run differ from PHP")
 	}
 	result, err := loader.Execute(client.Context())
-	if err != nil || result.ExitCode != 2 || loader.Successful() {
+	if err != nil || result.ExitCode != code || loader.Successful() != (code == 0) {
 		t.Fatal(result, err)
 	}
 	if loader.Logs() != "load.log" || loader.Output() != "out" || loader.ErrorOutput() != "err" {
 		t.Error(loader.Logs(), loader.Output(), loader.ErrorOutput())
 	}
-	left, _ := os.ReadDir(dir)
-	if len(left) != 1 || left[0].Name() != "part-1.csv" {
-		t.Error(left)
+	entries, _ := os.ReadDir(dir)
+	var left []string
+	for _, entry := range entries {
+		left = append(left, entry.Name())
+	}
+	if !reflect.DeepEqual(left, want) {
+		t.Errorf("left %q, want %q", left, want)
 	}
 	if exists, _ := storage.Use("local").Exists(client.Context(), "load.ctl"); exists {
 		t.Error("control file remains")
+	}
+}
+
+func TestQuotesPasswords(t *testing.T) {
+	for password, want := range map[string]string{
+		"": "", "Oracle_1$#": "Oracle_1$#", "123secret": `"123secret"`, "a=b": `"a=b"`, "p@s/s w'd": `"p@s/s w'd"`,
+		`a\b`: `"a\b"`, `a\b\\`: `"a\b\\\\"`, `a\'b`: `"a\\'b"`, `"p@ss"`: `"p@ss"`,
+	} {
+		config := oracle.Config{Username: "app", Password: password, Host: "db.test", Port: 1521, ServiceName: "XE"}
+		if got := userID(config); got != "app/"+want+"@db.test:1521/XE" {
+			t.Errorf("%s: got %s", password, got)
+		}
+	}
+}
+
+func TestLogPaths(t *testing.T) {
+	client := newClient(t)
+	processes := processtest.New(client)
+	for path, want := range map[string]string{
+		"/tmp/v1.2/users": "/tmp/v1.2/users.log", "/tmp/users.txt": "/tmp/users.txt", "/tmp/users.": "/tmp/users.",
+		"/tmp/my logs/a.log": "'/tmp/my logs/a.log'", "/tmp/it's.log": `"/tmp/it's.log"`, `/tmp/a\b.log`: `/tmp/a\\b.log`,
+	} {
+		loader := Make().InFile("*").LogsTo(path).Into("users", "id")
+		for range 2 {
+			if _, err := loader.Execute(client.Context()); err != nil {
+				t.Fatal(err)
+			}
+			ran := processes.Ran()
+			if got := ran[len(ran)-1].Args[2]; got != "log="+want {
+				t.Errorf("%s: got %s, want log=%s", path, got, want)
+			}
+		}
+	}
+	loader := Make().InFile("*").LogsTo(os.DevNull).Into("users", "id").DeleteFilesAfterRun()
+	if _, err := loader.Execute(client.Context()); err != nil || loader.Logs() != "No log file available" {
+		t.Error(err, loader.Logs())
+	}
+	ran := processes.Ran()
+	if got := ran[len(ran)-1].Args[2]; got != "log="+os.DevNull {
+		t.Error(got)
+	}
+	if _, err := os.Stat(os.DevNull); err != nil {
+		t.Error(err)
 	}
 }
 

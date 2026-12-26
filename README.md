@@ -1,6 +1,6 @@
 # SQL*Loader for Laravel for Go
 
-Load CSV files, or rows from memory, into Oracle with `sqlldr` from [Laravel for Go](https://github.com/laravel/go-framework) v0.5. This module ports [yajra/laravel-sql-loader](https://github.com/yajra/laravel-sql-loader) at [c34713e](https://github.com/yajra/laravel-sql-loader/tree/c34713e8e05cc5802a7e7235c53d61457f6eed1b). It generates the same control files, checked against output recorded from the PHP package.
+Load CSV files, or rows from memory, into Oracle with `sqlldr` from [Laravel for Go](https://github.com/laravel/go-framework) v0.5 or later. This module ports [yajra/laravel-sql-loader](https://github.com/yajra/laravel-sql-loader) [v1.11.1](https://github.com/yajra/laravel-sql-loader/tree/v1.11.1). It generates the same control files, checked against output recorded from the PHP package.
 
 ## Installation
 
@@ -76,15 +76,15 @@ The [example application](examples/laravel) has this route. Copy its `.env.examp
 | `Make("load=1000")`, `Options(...)` | Set `sqlldr` options. `WithHeaders` replaces them with `skip=1`. |
 | `InFile(path)`, `InFileWith(InputFile{...})` | Add a data file. Paths may use `*` and `?`. The second form sets bad and discard files. |
 | `BeginData(rows)` | Load rows from the control file instead. |
-| `Mode(sqlloader.Truncate)` | `Append` is the default. `Replace`, `Truncate` and `Insert` remove existing rows. |
+| `Mode(sqlloader.Truncate)` | `Append` is the default. `Replace` and `Truncate` remove existing rows. `Insert` fails if the table has rows. |
 | `WithHeaders()` | Use the first record as the field list. |
 | `Constants("file_id CONSTANT 1")` | Add fields that are not in the file. |
 | `Into(table, columns...)`, `IntoWith(table, configure, columns...)` | Add a table. The second form changes delimiters, `WHEN`, CSV format and date formats. |
 | `DateFormat(format)` | The default is `YYYY-MM-DD"T"HH24:MI:SS."000000Z"`. |
 | `Characterset(name)`, `Connection(name)`, `Disk(name)` | Override the configuration for one load. |
-| `As(name)`, `LogsTo(path)` | Name the control file and log. |
+| `As(name)`, `LogsTo(path)` | Name the control file and log. The log directory must exist. |
 | `Timeout(duration)` | The default is one hour. |
-| `DeleteFilesAfterRun()` | Delete generated files **and the input files** after `sqlldr` exits. Files matched by a wildcard are kept. |
+| `DeleteFilesAfterRun()` | Delete the control file and log after `sqlldr` exits **and, if the load was successful, the input, bad and discard files**. Files matched by a wildcard are kept. |
 | `ControlFile(ctx)`, `Debug(ctx)` | Inspect a load without running it. |
 | `Result()`, `Successful()`, `Output()`, `ErrorOutput()`, `Logs()` | Inspect a finished load. |
 
@@ -102,10 +102,8 @@ Paths, columns, constants and other clauses are written to the control file as g
 
 ## Differences from the PHP package
 
-- `Insert` produces `TRUNCATE` and empties the table, **as it does in PHP**.
-- `LogsTo` passes its path to `sqlldr`. PHP reads that path but never tells `sqlldr` to write it.
-- With a wildcard, headers come from the first file that matches. PHP reads the first file in the directory and its subdirectories, even if it does not match.
-- `sqlldr` starts without a shell. Passwords with characters such as `@` or `/` work, and errors and `Debug` hide the password. A missing executable is an error rather than exit code 127.
+- Errors from `Execute` and the text from `Debug` hide the password. `Result` does not include the command.
+- A missing executable is always an error. In PHP it may be an exit code, depending on the platform.
 - The connect string uses the connection's TNS alias or service name when it has one. PHP always uses `database`.
 
 ## Development
