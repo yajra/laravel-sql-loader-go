@@ -12,7 +12,7 @@ import (
 type Mode string
 
 const (
-	// Insert produces TRUNCATE, as in the PHP package. It empties the table.
+	// Insert requires an empty table. SQL*Loader fails if it has rows.
 	Insert Mode = "INSERT"
 	// Append adds rows to the table. This is the default.
 	Append Mode = "APPEND"
@@ -21,13 +21,6 @@ const (
 	// Truncate truncates the table first.
 	Truncate Mode = "TRUNCATE"
 )
-
-func (m Mode) method() string {
-	if m == Insert {
-		return string(Truncate)
-	}
-	return string(m)
-}
 
 // InputFile is one INFILE clause. Values are written to the control file as
 // given, so build them from trusted input.
@@ -127,7 +120,7 @@ func controlFile(options []string, characterset string, files []InputFile, mode 
 		}
 		b.WriteString(file.String())
 	}
-	b.WriteString("\n" + mode.method() + "\n")
+	b.WriteString("\n" + string(mode) + "\n")
 	for i, table := range tables {
 		if i > 0 {
 			b.WriteByte('\n')

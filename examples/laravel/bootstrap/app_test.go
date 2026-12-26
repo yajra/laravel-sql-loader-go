@@ -120,7 +120,7 @@ func TestLiveLoads(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 
-	// A rejected row exits with 2 and keeps the good row. The files go away.
+	// A rejected row exits with 2 and keeps the good row. The data files stay.
 	bad := write("bad.csv", "Three,3\nBad,abc\n")
 	loader = sqlloader.Make().InFileWith(sqlloader.InputFile{Path: bad, BadFile: bad + ".bad"}).
 		Into("go_loads", "name", "dept_id").DeleteFilesAfterRun()
@@ -128,12 +128,22 @@ func TestLiveLoads(t *testing.T) {
 	if err != nil || result.ExitCode != 2 || loader.Successful() || !strings.Contains(loader.Logs(), "ORA-01722") {
 		t.Fatal(err, result, loader.Logs())
 	}
-	if left, _ := filepath.Glob(filepath.Join(dir, "bad*")); len(left) != 0 || len(rows()) != 3 {
+	if left, _ := filepath.Glob(filepath.Join(dir, "bad*")); len(left) != 2 || len(rows()) != 3 {
 		t.Error(left, rows())
 	}
 
-	// Insert truncates. Rows can come from the control file.
-	loader = sqlloader.Make().Mode(sqlloader.Insert).BeginData([][]any{{"Jim, K", 4}, {"Joe", 5}}).
+	// Insert fails when the table has rows and keeps them.
+	kept := write("kept.csv", "Four,4\n")
+	loader = sqlloader.Make().Mode(sqlloader.Insert).InFile(kept).Into("go_loads", "name", "dept_id").DeleteFilesAfterRun()
+	if _, err := loader.Execute(ctx); err != nil || loader.Successful() || !strings.Contains(loader.Logs()+loader.Output()+loader.ErrorOutput(), "SQL*Loader-601") {
+		t.Fatal(err, loader.Output(), loader.Logs())
+	}
+	if _, err := os.Stat(kept); err != nil || len(rows()) != 3 {
+		t.Error(err, rows())
+	}
+
+	// Truncate replaces them. Rows can come from the control file.
+	loader = sqlloader.Make().Mode(sqlloader.Truncate).BeginData([][]any{{"Jim, K", 4}, {"Joe", 5}}).
 		Into("go_loads", "name", "dept_id")
 	if _, err := loader.Execute(ctx); err != nil || !loader.Successful() {
 		t.Fatal(err, loader.Output(), loader.Logs())
@@ -142,13 +152,22 @@ func TestLiveLoads(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 
-	// The first of several files has the headers. The other connection's
-	// password needs quoting.
+	// Insert loads into an empty table. The first of
+	// several files has the headers, the other connection's password needs
+	// quoting and so does the log path.
+	logs := filepath.Join(dir, `my \ "it's" \"logs`)
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	write("part-1.csv", "name,dept_id\nA,1\n")
 	write("part-2.csv", "B,2\n")
-	loader = sqlloader.Make().Connection("backup").InFile(filepath.Join(dir, "part-*.csv")).WithHeaders().Into("go_loads")
+	loader = sqlloader.Make().Connection("backup").Mode(sqlloader.Insert).InFile(filepath.Join(dir, "part-*.csv")).WithHeaders().
+		LogsTo(filepath.Join(logs, "load")).Into("go_loads")
 	if _, err := loader.Execute(ctx); err != nil || !loader.Successful() {
 		t.Fatal(err, loader.Output(), loader.Logs())
+	}
+	if _, err := os.Stat(filepath.Join(logs, "load.log")); err != nil {
+		t.Error(err)
 	}
 	if n, err := db.SelectOne[int](backup, "select count(*) from go_loads"); err != nil || n != 2 {
 		t.Error(n, err, loader.Logs())

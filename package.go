@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -81,16 +82,39 @@ func (s *service) oracle(ctx context.Context, name string) (context.Context, *or
 	return ctx, nil, fmt.Errorf("sqlloader: connection [%s]: %w", name, err)
 }
 
-var simplePassword = regexp.MustCompile(`^[\pL\pN_$#.!*+=-]*$`)
+var (
+	simplePassword = regexp.MustCompile(`^([a-zA-Z][a-zA-Z0-9_$#]*)?$`)
+	quotedPassword = regexp.MustCompile(`(?s)^".*"$`)
+	// SQL*Loader reads backslashes as escapes only before a quote, including
+	// the closing one.
+	escapes = regexp.MustCompile(`(\\+)(['"]|$)`)
+)
 
 // userID builds the SQL*Loader userid value. SQL*Loader splits it on slashes
-// and at signs, so a password holding other punctuation is quoted.
+// and at signs, so a password that is not a plain identifier is quoted.
 func userID(c oracle.Config) string {
 	password := c.Password
-	if !simplePassword.MatchString(password) {
-		password = `"` + password + `"`
+	if !simplePassword.MatchString(password) && !quotedPassword.MatchString(password) {
+		password = `"` + escapes.ReplaceAllString(password, "$1$1$2") + `"`
 	}
 	return c.Username + "/" + password + "@" + connectString(c)
+}
+
+// quotePath quotes a path that SQL*Loader would split into several values. A
+// quote inside the same quotes is doubled.
+func quotePath(path string) string {
+	// Backslashes are escapes, but on Windows they separate directories.
+	if filepath.Separator == '/' {
+		path = strings.ReplaceAll(path, `\`, `\\`)
+	}
+	switch {
+	case !strings.ContainsAny(path, " \t\r\n\v\f,=()'\""):
+		return path
+	case strings.Contains(path, "'"):
+		return `"` + strings.ReplaceAll(path, `"`, `""`) + `"`
+	default:
+		return "'" + path + "'"
+	}
 }
 
 func connectString(c oracle.Config) string {
